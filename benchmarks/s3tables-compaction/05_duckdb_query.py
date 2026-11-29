@@ -18,6 +18,9 @@ QUERIES = [l.strip() for l in (pathlib.Path(__file__).parent / "queries.sql").re
            if l.strip() and not l.startswith("--")]
 
 con = duckdb.connect()
+# Cap memory: 2 concurrent 100 GB scans reached 8 GB RSS on a 16 GB host without a limit.
+con.execute(f"SET memory_limit='{c.get('DUCKDB_MEMORY_LIMIT', '3GB')}'")
+con.execute("SET preserve_insertion_order=false")
 con.execute("INSTALL httpfs; LOAD httpfs; INSTALL aws; LOAD aws; INSTALL iceberg; LOAD iceberg;")
 con.execute(f"CREATE OR REPLACE SECRET s3 (TYPE s3, PROVIDER credential_chain, REGION '{c['REGION']}')")
 for arm, b in (("a", c["BUCKET_A"]), ("b", c["BUCKET_B"])):

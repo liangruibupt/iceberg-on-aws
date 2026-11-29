@@ -1,0 +1,112 @@
+{
+ "start": "2026-11-29T05:25:27.771207Z",
+ "end": "2026-11-29T05:27:37.652166Z",
+ "concurrency": 1,
+ "rounds": 1,
+ "runs": [
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q1",
+   "id": "272cd3a6-3c89-4b75-9192-f14600f05bed",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 17798,
+   "total_ms": 17975,
+   "queue_ms": 94,
+   "planning_ms": 1025,
+   "scanned_bytes": 106774849488
+  },
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q2",
+   "id": "1a1811dd-cc62-48b4-a8a2-a676a770d6eb",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 46488,
+   "total_ms": 46775,
+   "queue_ms": 105,
+   "planning_ms": 1855,
+   "scanned_bytes": 14411609079
+  },
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q3",
+   "id": "7ba76bfc-3f33-484c-a098-aa68f4228963",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 2573,
+   "total_ms": 2792,
+   "queue_ms": 102,
+   "planning_ms": 529,
+   "scanned_bytes": 121797174
+  },
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q4",
+   "id": "085d0f19-35d3-449e-9c11-2d6c49390083",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 8767,
+   "total_ms": 8960,
+   "queue_ms": 104,
+   "planning_ms": 917,
+   "scanned_bytes": 4908689241
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q1",
+   "id": "d86da822-bcad-46f7-b733-52ff8c091c04",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 12766,
+   "total_ms": 12982,
+   "queue_ms": 103,
+   "planning_ms": 1066,
+   "scanned_bytes": 106774849488
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q2",
+   "id": "92f315bf-7ba7-41e3-8c7f-1fe7d01b03e7",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 11973,
+   "total_ms": 12219,
+   "queue_ms": 98,
+   "planning_ms": 1188,
+   "scanned_bytes": 14411609079
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q3",
+   "id": "d6fff32b-a712-482c-b5f5-62fa09899381",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 3239,
+   "total_ms": 3522,
+   "queue_ms": 105,
+   "planning_ms": 1478,
+   "scanned_bytes": 121797174
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q4",
+   "id": "4b5bda8e-6672-4882-9c38-a85e72f7f658",
+   "state": "SUCCEEDED",
+   "reason": "",
+   "engine_ms": 20032,
+   "total_ms": 20221,
+   "queue_ms": 114,
+   "planning_ms": 1206,
+   "scanned_bytes": 4908689241
+  }
+ ]
+}

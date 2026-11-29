@@ -1,0 +1,62 @@
+{
+ "duckdb": "2.0.1",
+ "concurrency": 1,
+ "runs": [
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q1",
+   "ms": 409224.5724670065,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q2",
+   "ms": 814497.7143119904,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q3",
+   "ms": 15586.381970002549,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "A",
+   "query": "Q4",
+   "ms": 367012.50969799,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q1",
+   "ms": 217101.6818189819,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q2",
+   "ms": 92763.09692801442,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q3",
+   "ms": 25130.97519602161,
+   "ok": true
+  },
+  {
+   "round": 0,
+   "arm": "B",
+   "query": "Q4",
+   "ms": 120500.95333400532,
+   "ok": true
+  }
+ ]
+}
