@@ -1,0 +1,37 @@
+
+## A (iceberg-bench-a-nocompact) 07:41-08:08 UTC
+  AWS/S3/Tables:4xxErrors:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:4xxErrors:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:5xxErrors:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:5xxErrors:TableName=trips,FilterId=EntireBucket,Namespace=bench: 2
+  AWS/S3/Tables:AllRequests:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:AllRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 15,468,326
+  AWS/S3/Tables:BytesDownloaded:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:BytesDownloaded:TableName=trips,FilterId=EntireBucket,Namespace=bench: 16,188,386,448,541
+  AWS/S3/Tables:BytesUploaded:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:BytesUploaded:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:FirstByteLatency:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:FirstByteLatency:TableName=trips,FilterId=EntireBucket,Namespace=bench: 369,974,690
+  AWS/S3/Tables:GetRequests:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:GetRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 15,468,123
+  AWS/S3/Tables:HeadRequests:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:HeadRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 203
+  AWS/S3/Tables:PutRequests:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:PutRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:TotalRequestLatency:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:TotalRequestLatency:TableName=trips,FilterId=EntireBucket,Namespace=bench: 431,550,949
+  AWS/S3/Tables:UpdateTableMetadataLocation:TableName=calib,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:UpdateTableMetadataLocation:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+
+## B (iceberg-bench-b-compact) 07:41-08:08 UTC
+  AWS/S3/Tables:4xxErrors:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:5xxErrors:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:AllRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 10,247,811
+  AWS/S3/Tables:BytesDownloaded:TableName=trips,FilterId=EntireBucket,Namespace=bench: 6,460,253,787,908
+  AWS/S3/Tables:BytesUploaded:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:FirstByteLatency:TableName=trips,FilterId=EntireBucket,Namespace=bench: 244,487,012
+  AWS/S3/Tables:GetRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 10,247,607
+  AWS/S3/Tables:HeadRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 204
+  AWS/S3/Tables:PutRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:TotalRequestLatency:TableName=trips,FilterId=EntireBucket,Namespace=bench: 294,241,726
+  AWS/S3/Tables:UpdateTableMetadataLocation:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
