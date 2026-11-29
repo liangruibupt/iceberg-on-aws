@@ -68,8 +68,22 @@ DuckDB was run with `ATTACH '<bucket arn>' (TYPE iceberg, ENDPOINT_TYPE s3_table
 | Athena, all runs incl. baseline (11.37 TB scanned) | $56.85 | sum of `DataScannedInBytes` × $5/TB |
 | S3 Tables GETs during the load test (25.7 M) | ~$10.29 | CloudWatch × $0.0004/1k |
 | Compaction of B (102,400 objects, 100 GB) | ~$0.70 | price list (estimate) |
-| EMR Serverless (calibrate ×5, create, load) | not yet billed | Cost Explorer, see below |
+| EMR Serverless writer (9 job runs, 22.68 vCPU-h, 90.72 GB-h) | ~$1.72 | `billedResourceUtilization`, see below |
 | Storage + monitoring (200 GB, ~205 k objects), per month | ~$5.30 + $5.12 (A's 102,400 objects plus B's pre-compaction files until they are deleted) | price list (estimate) |
+
+#### EMR Serverless was used only to write the data
+
+Application `iceberg-bench-writer`, emr-7.12.0, x86. It auto-stops after 5 min idle, so a stopped application costs nothing. Usage is each job's `billedResourceUtilization`. Prices for us-east-1: $0.052624 per vCPU-hour from the Price List API (`USE1-EMR-SERVERLESS-vCPUHours`), and $0.0057785 per GB-hour from the public list price.
+
+| Job | Duration | vCPU-hours | Memory GB-hours | Cost |
+|---|---:|---:|---:|---:|
+| load (2 × 102,400 files, 32 executors) | 475 s | 16.01 | 64.06 | $1.21 |
+| create (empty tables) | 69 s | 2.21 | 8.84 | $0.17 |
+| calibrate × 2 (successful) | 70 s each | 0.42 | 1.70 | $0.03 |
+| 5 failed debugging runs (catalog setup) | 55–984 s | 4.03 | 16.12 | $0.31 |
+| **Total** | | **22.68** | **90.72** | **≈ $1.72** |
+
+Writing 200 GB as 204,800 small files took 8 minutes and cost about $1.21. The writer is a negligible part of the bill compared with the queries.
 
 Cost Explorer splits by usage type (`Tables-MonitoredObjects`, `Tables-CompactedObjects`, `Tables-ProcessedBytes`, `Tables-Requests-Tier1/2`) arrive about 24 h after usage; run `python3 06_collect_metrics.py --cost 2026-11-29 2026-11-30` and add the table here. Activate the `bench` / `arm` cost allocation tags first if you want per-arm cost.
 
@@ -107,4 +121,5 @@ Cost Explorer splits by usage type (`Tables-MonitoredObjects`, `Tables-Compacted
 - Athena 共扫描 11.37 TB，约 $56.85。
 - 压测期间 GET 请求约 $10.3。
 - B 的 compaction 约 $0.7（估算）。
-- EMR 和按 usage type 拆分的费用要等约 24 小时后才能在 Cost Explorer 里看到，届时运行 `06_collect_metrics.py --cost` 补到这里。
+- EMR Serverless 只用来写数据：9 个作业共 22.68 vCPU-小时、90.72 GB-小时，约 $1.72。其中正式写入 2 × 102,400 个文件只用了 8 分钟、约 $1.21；5 个调试失败的作业约 $0.31。明细见上方英文表格。
+- 按 usage type 拆分的费用要等约 24 小时后才能在 Cost Explorer 里看到，届时运行 `06_collect_metrics.py --cost` 补到这里。
