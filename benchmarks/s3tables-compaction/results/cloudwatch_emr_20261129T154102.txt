@@ -1,0 +1,8 @@
+## A (iceberg-bench-a-nocompact) 15:39-16:15 UTC
+  AWS/S3/Tables:5xxErrors:TableName=trips,FilterId=EntireBucket,Namespace=bench: 1
+  AWS/S3/Tables:BytesDownloaded:TableName=trips,FilterId=EntireBucket,Namespace=bench: 1,928,764,188,671
+  AWS/S3/Tables:GetRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 3,317,835
+## B (iceberg-bench-b-compact) 15:39-16:15 UTC
+  AWS/S3/Tables:5xxErrors:TableName=trips,FilterId=EntireBucket,Namespace=bench: 0
+  AWS/S3/Tables:BytesDownloaded:TableName=trips,FilterId=EntireBucket,Namespace=bench: 2,161,465,373,436
+  AWS/S3/Tables:GetRequests:TableName=trips,FilterId=EntireBucket,Namespace=bench: 299,016

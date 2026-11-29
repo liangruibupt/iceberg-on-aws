@@ -1,0 +1,10 @@
+{
+    "state": "SUCCESS",
+    "totalExecutionDurationSeconds": 997,
+    "billed": {
+        "vCPUHour": 35.181,
+        "memoryGBHour": 140.724,
+        "storageGBHour": 0.0
+    },
+    "details": ""
+}
