@@ -262,6 +262,28 @@ Bold marks the lowest P50 and the lowest P95 in each row.
 - **Engines ran at different times** (about 5 hours in total), so service-side load may differ between them.
 - **10 samples at concurrency 10** give a weaker P95 than the 20 samples at concurrency 1.
 
+**Why EMR has 128 vCPU in one run and 64 vCPU in the other**
+
+| Run | EMR setup | Purpose |
+|---|---|---|
+| 20 rounds at 128 vCPU | 32 executors × 4 vCPU, concurrency 1 | Add P95 to the earlier 5-round EMR run. The setup was kept identical to that run, and only the number of rounds changed, so the new P95 lines up with the earlier P50 |
+| Fair comparison at 64 vCPU | 16 executors × 4 vCPU, concurrency 1 and 10 | Give EMR and DuckDB equal compute. DuckDB runs on one machine; c7gn.16xlarge (64 vCPU, 200 Gbps) was chosen, and EMR was reduced to 64 vCPU to match |
+
+64 vCPU was a choice, not a limit. Single instances with 128 vCPU exist, for example c6in.32xlarge (128 vCPU, 256 GiB, 200 Gbps, Intel Ice Lake, $7.2576/h in us-east-1 from the Price List API). 64 vCPU was used to keep the run inside the benchmark budget, since it halves both the EMR and the DuckDB cost, and to keep 200 Gbps networking for DuckDB's S3 reads.
+
+**DuckDB at 64 vCPU vs EMR at 128 vCPU (concurrency 1, P50 seconds, A / B).** The two runs together show how far DuckDB's lead goes:
+
+| Query | EMR 128 vCPU (20 rounds) | DuckDB 64 vCPU (fair run) |
+|---|---|---|
+| Q1 | 37.6 / 19.5 | **21.9** / **14.6** |
+| Q2 | 69.1 / 11.3 | **33.1** / **4.1** |
+| Q3 | 2.29 / 2.52 | **0.85** / **1.29** |
+| Q4 | 33.1 / 7.3 | **18.8** / **3.4** |
+
+DuckDB with half the vCPU was faster on all 8 query-table pairs. The two runs were about an hour apart, so treat this as an indication rather than a controlled result. EMR scales close to linearly between the two sizes: Q1 on A took 73.6 s at 64 vCPU and 37.6 s at 128 vCPU. EMR at 128 vCPU was not run at concurrency 10.
+
+A comparison with both engines at 128 vCPU (DuckDB on c6in.32xlarge, EMR at concurrency 1 and 10) would cost about $20. The tables were deleted after this run, so it would also mean rewriting both tables and waiting about 3 hours for compaction on B.
+
 ### Findings
 
 1. **Compaction helps scans, as expected.** Athena P50 fell 53% on the full scan, and P95 fell by about half. Planning time fell from about 1.5 s to 0.2 s, because the planner handles 200 files instead of 102,400.
@@ -556,6 +578,28 @@ EMR 费用：A $9.10（3,321 秒），B $3.09（1,154 秒），每张表 80 个�
 - **Athena 的容量仍然不可见**，所以它是按费用和并发表现来比的，不是按相同算力。
 - **各引擎在不同时间运行**（前后约 5 小时），服务端负载可能不同。
 - **10 并发只有 10 个样本**，P95 比 1 并发的 20 个样本更弱。
+
+**为什么 EMR 在一次运行里是 128 vCPU，在另一次是 64 vCPU**
+
+| 运行 | EMR 配置 | 目的 |
+|---|---|---|
+| 128 vCPU、20 轮 | 32 个 executor × 4 vCPU，1 并发 | 为之前 5 轮的 EMR 结果补上 P95。配置与那次完全相同，只增加了轮数，这样新的 P95 能和之前的 P50 对上 |
+| 公平对比，64 vCPU | 16 个 executor × 4 vCPU，1 并发和 10 并发 | 让 EMR 和 DuckDB 的算力相同。DuckDB 运行在单机上，选用的 c7gn.16xlarge 是 64 vCPU、200 Gbps，于是把 EMR 降到 64 vCPU 与之对齐 |
+
+64 vCPU 是一个选择，不是限制。单机 128 vCPU 的实例是有的，例如 c6in.32xlarge（128 vCPU、256 GiB、200 Gbps、Intel Ice Lake，us-east-1 价格 $7.2576/小时，来自 Price List API）。选择 64 vCPU，一是为了让这次运行不超出测试预算，因为 EMR 和 DuckDB 的费用都减半；二是为了让 DuckDB 读 S3 时保留 200 Gbps 的网络。
+
+**64 vCPU 的 DuckDB 对比 128 vCPU 的 EMR（1 并发，P50 秒，A / B）。** 把两次运行放在一起，可以看出 DuckDB 的领先有多大：
+
+| 查询 | EMR 128 vCPU（20 轮） | DuckDB 64 vCPU（公平运行） |
+|---|---|---|
+| Q1 | 37.6 / 19.5 | **21.9** / **14.6** |
+| Q2 | 69.1 / 11.3 | **33.1** / **4.1** |
+| Q3 | 2.29 / 2.52 | **0.85** / **1.29** |
+| Q4 | 33.1 / 7.3 | **18.8** / **3.4** |
+
+只用一半 vCPU 的 DuckDB，在全部 8 个“查询 × 表”组合上都更快。两次运行相隔约一小时，所以这只能作为参考，不是受控对比的结果。EMR 在两种规模之间基本线性扩展：A 表 Q1 在 64 vCPU 上是 73.6 秒，在 128 vCPU 上是 37.6 秒。128 vCPU 的 EMR 没有跑 10 并发。
+
+如果要让两个引擎都用 128 vCPU 再对比一次（DuckDB 用 c6in.32xlarge，EMR 跑 1 并发和 10 并发），费用约 $20。由于这次运行结束后表已经删除，还需要重新写入两张表，并等待 B 的 compaction 完成（约 3 小时）。
 
 ### 结论
 
