@@ -3,3 +3,6 @@ config.local.env
 benchmarks/**/results/
 __pycache__/
 .venv/
+benchmarks/**/fair_state/
+benchmarks/**/.duckdb_instance_id
+benchmarks/**/.duckdb_run

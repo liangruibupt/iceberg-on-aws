@@ -178,6 +178,90 @@ Even with 10 full scans sharing the service, each scan of 102,400 small files ra
 
 **What a fair engine comparison would need:** the same concurrency (for example 1 and 10 on every engine), the same number of samples (20 or more), and either equal compute or an equal-cost budget per engine. For example, run Athena at concurrency 1 for 20 rounds (about 4.5 TB scanned, about $23), and run DuckDB on an instance sized to a comparable cost.
 
+### EMR Serverless Spark at 128 vCPU, 20 rounds (run 2026-11-30 03:10–04:30 UTC)
+
+The 5-round EMR run above gave too few samples for P95. This rerun used the same setup (32 executors × 4 vCPU, concurrency 1) for 20 rounds. Round 0 is excluded as warm-up, leaving 19 samples per query and table. Raw data: `results/emr_query_{a,b}_20261130T031053*.json`.
+
+| Query | A P50 s | A P95 s | B P50 s | B P95 s | P50 B vs A | P95 B vs A |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 full scan | 37.60 | 50.24 | 19.46 | 22.46 | -48% | -55% |
+| Q2 aggregate | 69.11 | 86.87 | 11.33 | 35.74 | -84% | -59% |
+| Q3 time filter | 2.29 | 2.70 | 2.52 | 5.74 | +10% | +113% |
+| Q4 top-20 | 33.14 | 58.72 | 7.25 | 32.91 | -78% | -44% |
+
+EMR cost: A $9.10 (3,321 s), B $3.09 (1,154 s), 80 queries each. With 19 samples, P95 tells a different story from P50 on Q3: the median barely moves, but the slowest runs on B are twice as slow as on A.
+
+### Fair engine comparison (run 2026-11-30 04:31–09:25 UTC)
+
+This run closes the gaps listed in "Is the cross-engine comparison fair?" above. Script: `run_fair.sh`; summary: `09_fair_summary.py`; output: `results/fair_summary.md` and `results/fair_*`.
+
+| | Athena | EMR Serverless Spark | DuckDB |
+|---|---|---|---|
+| Compute | Managed, capacity not visible | 16 executors × 4 vCPU = **64 vCPU** (x86) | EC2 c7gn.16xlarge, **64 vCPU** (Graviton3E), 128 GiB, 200 Gbps, `memory_limit=100GB` |
+| Concurrency levels | 1 and 10 | 1 and 10 (threads in the driver, FAIR scheduler) | 1 and 10 (one cursor per thread) |
+| Samples per query, table and level | 20 at concurrency 1 (21 rounds, round 0 dropped); 10 at concurrency 10 (1 round) | same | same |
+| Order | first | third | second (the first attempt failed and was rerun after EMR) |
+
+Engines ran one after another, so no two engines shared the table buckets' request rate. 5xx errors over the whole window: 2 on A out of 35.1 M GETs, 1 on B out of 10.8 M.
+
+**Concurrency 1: P50 / P95 seconds (20 samples)**
+
+| Query | Table | Athena | EMR (64 vCPU) | DuckDB (64 vCPU) |
+|---|---|---|---|---|
+| Q1 full scan | A | **20.46** / 44.79 | 73.59 / 78.82 | 21.88 / **35.25** |
+| | B | **9.54** / 30.70 | 35.58 / 37.58 | 14.59 / **16.45** |
+| Q2 aggregate | A | **15.31** / **30.92** | 116.20 / 136.86 | 33.05 / 57.32 |
+| | B | 12.45 / 26.44 | 21.75 / 44.61 | **4.06** / **5.53** |
+| Q3 time filter | A | 3.07 / 4.51 | 2.99 / 28.43 | **0.85** / **1.92** |
+| | B | 9.49 / 15.93 | 3.81 / 5.76 | **1.29** / **1.62** |
+| Q4 top-20 | A | **14.24** / 39.99 | 62.59 / 64.72 | 18.83 / **22.26** |
+| | B | 14.43 / 30.63 | 12.76 / 14.65 | **3.36** / **3.53** |
+
+**Concurrency 10: P50 / P95 seconds (10 samples)**
+
+| Query | Table | Athena | EMR (64 vCPU) | DuckDB (64 vCPU) |
+|---|---|---|---|---|
+| Q1 full scan | A | **23.91** / **46.77** | 785.85 / 789.18 | 79.88 / 113.44 |
+| | B | **10.39** / **29.44** | 368.33 / 371.74 | 66.96 / 104.76 |
+| Q2 aggregate | A | **18.87** / **28.47** | 1130.41 / 1138.22 | 107.87 / 176.04 |
+| | B | 14.52 / 33.71 | 203.83 / 204.06 | **12.48** / **13.29** |
+| Q3 time filter | A | 3.19 / 4.43 | 15.15 / 25.63 | **1.25** / **1.45** |
+| | B | 6.35 / 15.16 | 26.42 / 26.68 | **1.87** / **2.28** |
+| Q4 top-20 | A | **14.33** / **23.52** | 662.27 / 696.01 | 62.96 / 82.75 |
+| | B | **10.91** / **23.95** | 105.03 / 108.44 | 19.00 / 28.15 |
+
+Bold marks the lowest P50 and the lowest P95 in each row.
+
+**Compaction effect per engine, concurrency 1, P50 change from A to B**
+
+| Query | Athena | EMR (64 vCPU) | DuckDB (64 vCPU) |
+|---|---:|---:|---:|
+| Q1 | -53% | -52% | -33% |
+| Q2 | -19% | -81% | **-88%** |
+| Q3 | **+209%** | +27% | +52% |
+| Q4 | +1% | -80% | -82% |
+
+**Cost per query**
+
+| Engine | Concurrency 1 | Concurrency 10 | How it is counted |
+|---|---:|---:|---|
+| Athena | $0.139 | $0.139 | Bytes scanned × $5/TB, 10 MB minimum |
+| EMR Serverless (64 vCPU) | $0.063 | $0.062 | Billed vCPU-hours and GB-hours of the job ÷ queries, including job start-up |
+| DuckDB (64 vCPU) | $0.014 | $0.005 | Query time × $3.9936/h. The instance ran 46 min in total (with ~5 min of setup) for $3.06, against $2.69 counted per query |
+
+**What the fair run shows**
+1. **At concurrency 1 with equal compute, DuckDB beat EMR on every query, by 2.4–5.4×** (for example Q1 on A: 21.9 s vs 73.6 s). It and Athena were each the fastest engine on 4 of the 8 query-table pairs: DuckDB on Q2–Q4 of table B and Q3 of table A, Athena on Q1 of both tables and on Q2 and Q4 of table A. On the 4 vCPU host earlier, DuckDB was the slowest; the difference was mostly compute.
+2. **Athena is the only engine whose latency barely changes from concurrency 1 to 10** (Q1 on A: 20.5 s → 23.9 s). Its capacity grows with the load. EMR and DuckDB have fixed capacity: EMR's Q1 on A got 10.7× slower (73.6 s → 786 s) as 10 copies shared 64 vCPU, and DuckDB's 3.7× slower (21.9 s → 79.9 s). Under concurrency, Athena was fastest on 5 of the 8 pairs; DuckDB still won Q2 on B and Q3 on both tables.
+3. **Athena's P95 is often 2–3× its P50, even at concurrency 1** (Q4 on A: 14.2 s P50, 40.0 s P95). DuckDB and EMR have tight P95 on a dedicated machine. Athena is a shared service, and its tail is wider.
+4. **The compaction findings hold under fair conditions.** Q2 and Q4 gain 80–88% on EMR and DuckDB. Q3 gets slower on every engine, including Spark this time (+27%). The earlier 128 vCPU runs showed +4% and +10%.
+5. **On cost per query, DuckDB is the cheapest**, about 10× cheaper than Athena at concurrency 1, but only while the instance is kept busy. Athena costs the same per query at any concurrency and has no idle cost. EMR costs about half of Athena here.
+
+**Still not perfectly fair**
+- **CPU and network differ** between EMR (x86 executors, network bandwidth not published) and DuckDB (Graviton3E, 200 Gbps). Matching vCPU count does not match everything. The 2.4–5.4× DuckDB advantage mixes engine design (one vectorized process, no task scheduling or shuffle between nodes) with hardware, and this run cannot separate the two.
+- **Athena's capacity is still not visible**, so it is compared on cost and concurrency behaviour, not on equal compute.
+- **Engines ran at different times** (about 5 hours in total), so service-side load may differ between them.
+- **10 samples at concurrency 10** give a weaker P95 than the 20 samples at concurrency 1.
+
 ### Findings
 
 1. **Compaction helps scans, as expected.** Athena P50 fell 53% on the full scan, and P95 fell by about half. Planning time fell from about 1.5 s to 0.2 s, because the planner handles 200 files instead of 102,400.
@@ -388,6 +472,90 @@ Athena 一次请求就读完整个小文件：Trino 对小于 `parquet.small-fil
 - **小差距不成立**：表 B 上 Q2 和 Q4 的 EMR 与 Athena 之差（约 10%）在这套设置的噪声范围内。
 
 **要做公平的引擎对比，需要：** 相同的并发（例如每个引擎都跑 1 和 10）、相同的样本数（20 个以上），以及相同的算力或相同的费用预算。例如：Athena 以 1 并发跑 20 轮（约扫描 4.5 TB，约 $23），DuckDB 换到费用相当的实例上跑。
+
+### EMR Serverless Spark，128 vCPU，20 轮（运行于 2026-11-30 03:10–04:30 UTC）
+
+上面 5 轮的 EMR 结果样本太少，算不出可靠的 P95。这次重跑用相同设置（32 个 executor × 4 vCPU，1 并发）跑了 20 轮，第 0 轮作为预热剔除，每个查询每张表剩 19 个样本。原始数据：`results/emr_query_{a,b}_20261130T031053*.json`。
+
+| 查询 | A P50 秒 | A P95 秒 | B P50 秒 | B P95 秒 | P50 B 相比 A | P95 B 相比 A |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 全表扫描 | 37.60 | 50.24 | 19.46 | 22.46 | -48% | -55% |
+| Q2 聚合 | 69.11 | 86.87 | 11.33 | 35.74 | -84% | -59% |
+| Q3 时间过滤 | 2.29 | 2.70 | 2.52 | 5.74 | +10% | +113% |
+| Q4 Top-20 | 33.14 | 58.72 | 7.25 | 32.91 | -78% | -44% |
+
+EMR 费用：A $9.10（3,321 秒），B $3.09（1,154 秒），每张表 80 个查询。有了 19 个样本，Q3 的 P95 和 P50 结论不同：中位数几乎不变，但 B 上最慢的那几次是 A 的两倍。
+
+### 公平的引擎对比（运行于 2026-11-30 04:31–09:25 UTC）
+
+这次运行补上了上面“这个横向对比公平吗？”里列出的缺口。脚本：`run_fair.sh`；汇总：`09_fair_summary.py`；输出：`results/fair_summary.md` 和 `results/fair_*`。
+
+| | Athena | EMR Serverless Spark | DuckDB |
+|---|---|---|---|
+| 算力 | 托管服务，容量不可见 | 16 个 executor × 4 vCPU = **64 vCPU**（x86） | EC2 c7gn.16xlarge，**64 vCPU**（Graviton3E），128 GiB，200 Gbps，`memory_limit=100GB` |
+| 并发档位 | 1 和 10 | 1 和 10（driver 内多线程，FAIR 调度） | 1 和 10（每个线程一个 cursor） |
+| 每个查询、每张表、每个档位的样本数 | 1 并发 20 个（跑 21 轮，剔除第 0 轮）；10 并发 10 个（1 轮） | 相同 | 相同 |
+| 顺序 | 第一 | 第三 | 第二（第一次失败，在 EMR 之后重跑） |
+
+各引擎依次运行，任何两个引擎都没有同时占用表桶的请求速率。整个时间窗内的 5xx 错误：A 在 3,510 万次 GET 中有 2 个，B 在 1,080 万次中有 1 个。
+
+**1 并发：P50 / P95 秒（20 个样本）**
+
+| 查询 | 表 | Athena | EMR（64 vCPU） | DuckDB（64 vCPU） |
+|---|---|---|---|---|
+| Q1 全表扫描 | A | **20.46** / 44.79 | 73.59 / 78.82 | 21.88 / **35.25** |
+| | B | **9.54** / 30.70 | 35.58 / 37.58 | 14.59 / **16.45** |
+| Q2 聚合 | A | **15.31** / **30.92** | 116.20 / 136.86 | 33.05 / 57.32 |
+| | B | 12.45 / 26.44 | 21.75 / 44.61 | **4.06** / **5.53** |
+| Q3 时间过滤 | A | 3.07 / 4.51 | 2.99 / 28.43 | **0.85** / **1.92** |
+| | B | 9.49 / 15.93 | 3.81 / 5.76 | **1.29** / **1.62** |
+| Q4 Top-20 | A | **14.24** / 39.99 | 62.59 / 64.72 | 18.83 / **22.26** |
+| | B | 14.43 / 30.63 | 12.76 / 14.65 | **3.36** / **3.53** |
+
+**10 并发：P50 / P95 秒（10 个样本）**
+
+| 查询 | 表 | Athena | EMR（64 vCPU） | DuckDB（64 vCPU） |
+|---|---|---|---|---|
+| Q1 全表扫描 | A | **23.91** / **46.77** | 785.85 / 789.18 | 79.88 / 113.44 |
+| | B | **10.39** / **29.44** | 368.33 / 371.74 | 66.96 / 104.76 |
+| Q2 聚合 | A | **18.87** / **28.47** | 1130.41 / 1138.22 | 107.87 / 176.04 |
+| | B | 14.52 / 33.71 | 203.83 / 204.06 | **12.48** / **13.29** |
+| Q3 时间过滤 | A | 3.19 / 4.43 | 15.15 / 25.63 | **1.25** / **1.45** |
+| | B | 6.35 / 15.16 | 26.42 / 26.68 | **1.87** / **2.28** |
+| Q4 Top-20 | A | **14.33** / **23.52** | 662.27 / 696.01 | 62.96 / 82.75 |
+| | B | **10.91** / **23.95** | 105.03 / 108.44 | 19.00 / 28.15 |
+
+加粗的是每行中最小的 P50 和最小的 P95。
+
+**1 并发下，各引擎 compaction 前后的 P50 变化（A → B）**
+
+| 查询 | Athena | EMR（64 vCPU） | DuckDB（64 vCPU） |
+|---|---:|---:|---:|
+| Q1 | -53% | -52% | -33% |
+| Q2 | -19% | -81% | **-88%** |
+| Q3 | **+209%** | +27% | +52% |
+| Q4 | +1% | -80% | -82% |
+
+**每个查询的费用**
+
+| 引擎 | 1 并发 | 10 并发 | 计算方式 |
+|---|---:|---:|---|
+| Athena | $0.139 | $0.139 | 扫描量 × $5/TB，最少按 10 MB 计 |
+| EMR Serverless（64 vCPU） | $0.063 | $0.062 | 作业计费的 vCPU-小时和 GB-小时 ÷ 查询数，含作业启动时间 |
+| DuckDB（64 vCPU） | $0.014 | $0.005 | 查询时间 × $3.9936/小时。实例总共运行 46 分钟（含约 5 分钟安装），实际 $3.06，按查询分摊的是 $2.69 |
+
+**公平对比的结论**
+1. **算力相同、1 并发时，DuckDB 在每个查询上都比 EMR 快 2.4–5.4 倍**（例如 A 表 Q1：21.9 秒对 73.6 秒）。在 8 个“查询 × 表”组合中，DuckDB 和 Athena 各有 4 个是最快的：DuckDB 是 B 表的 Q2–Q4 和 A 表的 Q3，Athena 是两张表的 Q1，以及 A 表的 Q2 和 Q4。之前在 4 vCPU 主机上 DuckDB 是最慢的，差别主要来自算力。
+2. **Athena 是唯一一个从 1 并发到 10 并发延迟几乎不变的引擎**（A 表 Q1：20.5 秒 → 23.9 秒），它的容量会随负载扩展。EMR 和 DuckDB 的容量是固定的：10 个副本共享 64 vCPU 时，EMR 的 A 表 Q1 慢了 10.7 倍（73.6 秒 → 786 秒），DuckDB 慢了 3.7 倍（21.9 秒 → 79.9 秒）。在并发场景下，8 个组合中 Athena 有 5 个最快；DuckDB 仍然赢了 B 表的 Q2 和两张表的 Q3。
+3. **即使在 1 并发下，Athena 的 P95 也常常是 P50 的 2–3 倍**（A 表 Q4：P50 14.2 秒，P95 40.0 秒）。DuckDB 和 EMR 运行在独占的机器上，P95 很稳定。Athena 是共享服务，长尾更宽。
+4. **在公平条件下，compaction 的结论依然成立。** Q2 和 Q4 在 EMR 和 DuckDB 上提升 80–88%。Q3 在所有引擎上都变慢，这次 Spark 也变慢了（+27%），而之前在 128 vCPU 上是 +4% 和 +10%。
+5. **按每个查询的费用，DuckDB 最便宜**，1 并发时约为 Athena 的 1/10，但前提是实例一直有活干。Athena 在任何并发下每个查询的费用都一样，也没有空闲成本。EMR 的费用大约是 Athena 的一半。
+
+**仍不完全公平的地方**
+- **EMR 和 DuckDB 的 CPU 和网络不同**：EMR 是 x86 executor，网络带宽未公开；DuckDB 是 Graviton3E、200 Gbps。vCPU 数量对齐了，其他并没有全部对齐。DuckDB 快 2.4–5.4 倍，既有引擎设计的原因（单个向量化进程，没有节点间的任务调度和 shuffle），也有硬件的原因，这次运行无法把两者分开。
+- **Athena 的容量仍然不可见**，所以它是按费用和并发表现来比的，不是按相同算力。
+- **各引擎在不同时间运行**（前后约 5 小时），服务端负载可能不同。
+- **10 并发只有 10 个样本**，P95 比 1 并发的 20 个样本更弱。
 
 ### 结论
 
