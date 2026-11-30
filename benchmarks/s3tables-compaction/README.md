@@ -1,7 +1,16 @@
 # S3 Tables: small files with compaction off vs. on / 小文件场景下关闭与开启 compaction 的实测
 
-**Status: run at 100 GB on 2026-11-29 (us-east-1).** Results: [RESULTS.md](RESULTS.md).
-**状态：已于 2026-11-29 在 us-east-1 以 100 GB 规模运行完成。** 结果见 [RESULTS.md](RESULTS.md)。
+## What was actually run / 实际执行的测试
+
+| Scenario | Status | Results |
+|---|---|---|
+| **100 GB** (`DATA_GB=100`): 102,400 × 1 MB files per table, A compaction off vs. B on; queried with Athena, DuckDB and EMR Serverless Spark | **Executed end to end on 2026-11-29, us-east-1** | **[100GB-RESULTS.md](100GB-RESULTS.md)** |
+| 10 GB and 1 TB | Not run. The rows for them in the cost table below are estimates only | – |
+
+| 场景 | 状态 | 结果 |
+|---|---|---|
+| **100 GB**（`DATA_GB=100`）：每张表 102,400 个 1 MB 文件，A 关闭 compaction、B 开启；分别用 Athena、DuckDB 和 EMR Serverless Spark 查询 | **已于 2026-11-29 在 us-east-1 完整执行** | **[100GB-RESULTS.md](100GB-RESULTS.md)** |
+| 10 GB 和 1 TB | 未执行。下面费用表中这两行只是估算 | – |
 
 The price-only model is in [docs/02-compaction-cost-model.md](../../docs/02-compaction-cost-model.md). This benchmark measures what the model cannot: latency, throttling and the real request counts.
 只按单价的推算见 [docs/02](../../docs/02-compaction-cost-model.md)。本实测量化模型算不出的部分：延迟、限流和真实请求次数。
@@ -42,11 +51,11 @@ Default concurrency 10 × 4 queries × 5 rounds = 200 Athena queries per table, 
 
 | `DATA_GB` | Small files | Athena (≤ 400 × size × $5/TB) | EMR Serverless writer | S3 Tables (storage, requests, monitoring, compaction, 1 month) | Estimated total |
 |---:|---:|---:|---:|---:|---:|
-| 10 (default) | 10,240 | ≤ $20 | ~$2–5 | < $2 | **~$25** |
-| 100 | 102,400 | ≤ $200 | ~$10–20 | ~$10 | **~$220** |
-| 1,024 | 1,048,576 | ≤ $2,000 | ~$80–150 | ~$100 | **~$2,200+** |
+| 10 (default) | 10,240 | ≤ $20 | ~$2–5 | < $2 | **~$25** (estimate, not run) |
+| 100 | 102,400 | ≤ $200 | ~$10–20 | ~$10 | **~$220** estimated; **~$75 actual** |
+| 1,024 | 1,048,576 | ≤ $2,000 | ~$80–150 | ~$100 | **~$2,200+** (estimate, not run) |
 
-Q2–Q4 read fewer columns, so real Athena spend is lower than the bound. At 1 TB, reduce `ROUNDS`/`CONCURRENCY` first. The 100 GB run actually cost about $75 in total (see [RESULTS.md](RESULTS.md#what-this-run-cost)).
+These are pre-run estimates. Q2–Q4 read fewer columns, so real Athena spend is lower than the bound. At 1 TB, reduce `ROUNDS`/`CONCURRENCY` first. The 100 GB run actually cost about $75 in total (see [100GB-RESULTS.md](100GB-RESULTS.md#what-this-run-cost)).
 
 ### Lessons from the first run
 - **EMR Serverless cannot reach the S3 Tables REST endpoint** (`s3tables.<region>.amazonaws.com`) when the application has no VPC, so the connection times out. On EMR, a `RESTCatalog` pointed at the Glue Iceberg REST endpoint was still loaded as `GlueCatalog`. What works: `GlueCatalog` with `glue.id=<account>:s3tablescatalog/<table bucket>`, passed as `--conf` on spark-submit. Settings made in the SparkSession builder were ignored.
@@ -91,11 +100,11 @@ Cost Explorer 里没有字面上叫 `TablesMonitoring` 或 `TablesCompaction` �
 
 | `DATA_GB` | 小文件数 | Athena（≤ 400 × 数据量 × $5/TB） | EMR Serverless 写入 | S3 Tables（存储、请求、监控、compaction，1 个月） | 预估合计 |
 |---:|---:|---:|---:|---:|---:|
-| 10（默认） | 10,240 | ≤ $20 | ~$2–5 | < $2 | **~$25** |
-| 100 | 102,400 | ≤ $200 | ~$10–20 | ~$10 | **~$220** |
-| 1,024 | 1,048,576 | ≤ $2,000 | ~$80–150 | ~$100 | **~$2,200+** |
+| 10（默认） | 10,240 | ≤ $20 | ~$2–5 | < $2 | **~$25**（估算，未执行） |
+| 100 | 102,400 | ≤ $200 | ~$10–20 | ~$10 | 估算 **~$220**；**实际约 $75** |
+| 1,024 | 1,048,576 | ≤ $2,000 | ~$80–150 | ~$100 | **~$2,200+**（估算，未执行） |
 
-Q2–Q4 读的列更少，所以 Athena 的实际花费低于上限。1 TB 规模时建议先调小 `ROUNDS` 和 `CONCURRENCY`。100 GB 这次实际总共花了约 $75（见 [RESULTS.md](RESULTS.md#本次花费)）。
+这些是运行前的估算。Q2–Q4 读的列更少，所以 Athena 的实际花费低于上限。1 TB 规模时建议先调小 `ROUNDS` 和 `CONCURRENCY`。100 GB 这次实际总共花了约 $75（见 [100GB-RESULTS.md](100GB-RESULTS.md#本次花费)）。
 
 ### 首次运行的经验
 - **没有配置 VPC 的 EMR Serverless 访问不到 S3 Tables 的 REST endpoint**（`s3tables.<region>.amazonaws.com`），连接会超时。在 EMR 上，指向 Glue Iceberg REST endpoint 的 `RESTCatalog` 仍会被加载成 `GlueCatalog`。可行的做法是：使用 `GlueCatalog`，设置 `glue.id=<account>:s3tablescatalog/<表桶>`，并通过 spark-submit 的 `--conf` 传入。在 SparkSession builder 里设置的参数会被忽略。
