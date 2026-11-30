@@ -10,13 +10,17 @@ from common import pct
 
 VCPU_H, GB_H = 0.052624, 0.0057785
 ts = sys.argv[1]
+# SKIP_ROUNDS=N drops the first N rounds (cold JVM / first file listing) from P50/P95.
+import os
+SKIP = int(os.environ.get("SKIP_ROUNDS", "0"))
+print(f"rounds skipped: {SKIP}")
 base, cost = {}, {}
 print("| Query | Arm | ok / n | P50 s | P95 s | P50 vs A |\n|---|---|---:|---:|---:|---:|")
 data = {a: json.load(open(f"results/emr_query_{a}_{ts}.json")) for a in "ab"}
 jobs = {a: json.load(open(f"results/emr_query_{a}_{ts}_job.json")) for a in "ab"}
 for qi in sorted({r["query"] for r in data["a"]["runs"]}, key=lambda q: int(q[1:])):
     for a in "ab":
-        rs = [r for r in data[a]["runs"] if r["query"] == qi]
+        rs = [r for r in data[a]["runs"] if r["query"] == qi and r["round"] >= SKIP]
         ms = [r["ms"] for r in rs if r["ok"]]
         p50, p95 = pct(ms, 50), pct(ms, 95)
         if a == "a":
