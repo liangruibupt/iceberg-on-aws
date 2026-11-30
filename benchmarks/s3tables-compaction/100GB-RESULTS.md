@@ -78,7 +78,7 @@ DuckDB was run with `ATTACH '<bucket arn>' (TYPE iceberg, ENDPOINT_TYPE s3_table
 | 5xxErrors | 1 | 0 | |
 
 - **On a time-billed engine, compaction cuts query cost as well as latency.** EMR billed 69% less compute for the same 21 queries. On Athena the per-TB bill stayed flat (5.74 vs 5.40 TB). This is the case predicted in point 4 of the cost model.
-- **GETs fell 91% on Spark, against 34% on Athena.** Spark opens each 1 MB file as its own split with several requests (footer, column chunks), so it made about 32 GETs per small file per scan. On compacted files it reads larger ranges.
+- **GETs fell 91% on Spark, against 34% on Athena.** Spark reads the footer and the column chunks of each 1 MB file in separate requests: about 1.5 GETs per small file per query (3.32 M GETs ÷ 21 queries ÷ 102,400 files). On a 485 MB file it made about 71 GETs per query, about 7 MB per request. (An earlier version of this page said "32 GETs per small file per scan"; 32 is the total per file across all 21 queries, not per query.)
 - **Spark did not lose on the selective query** (+4%, within noise), while Athena (+116%) and DuckDB (+61%) did. Spark splits the 485 MB files into 128 MB splits and still skips row groups by Parquet statistics. Bytes downloaded were 12% higher on B, which fits that less effective pruning.
 - No query failed. A had 1 server error out of 3.3 M requests, which was retried.
 
@@ -129,6 +129,54 @@ Bold marks the fastest engine on the compacted table B.
 - **EMR Spark benefits most from compaction among the parallel engines**, and became the fastest engine on Q2, Q3 and Q4 against table B. It is also the only engine whose query cost fell sharply (-69%), because it bills by time.
 - **The time-filter query (Q3) is where engines differ in kind.** Athena and DuckDB lost min/max file pruning after binpack and got slower: Athena by 116%, at 29× the scan cost. Spark kept its speed because it still skips row groups inside the large files.
 - **DuckDB on a 4 vCPU host is 6–48× slower than the fastest engine** at 100 GB. It is not the engine for full scans at this size. It costs only instance time, and compaction reduces its query time the most.
+
+### Why Athena is the least sensitive to small files, and why it also wins Q1 on table B
+
+**1. Athena does the least work per small file (measured).** GETs per data file per query, from the CloudWatch totals:
+
+| Engine | Per 1 MB small file (A) | Per 485 MB file (B) |
+|---|---:|---:|
+| Athena (15.47 M ÷ 200 queries, 10.25 M ÷ 200) | **0.76** | 256 (~2 MB per request) |
+| EMR Spark (3.32 M ÷ 21, 0.30 M ÷ 21) | 1.54 | 71 (~7 MB per request) |
+
+Athena reads a whole small file in one request: Trino reads Parquet files under `parquet.small-file-threshold` (3 MB) in one go, and Q3 prunes most files, so the average is below 1. Spark requests the footer and the column chunks separately.
+
+**2. Athena's fixed per-query overhead is small (measured).** Median queue time was 0.10 s for every query. Planning 102,400 files took 1.40–1.55 s, and 0.19–0.24 s on 200 files. Almost all of the total is engine execution time.
+
+**3. Athena spreads file opens over far more workers (inferred from throughput).** Engine throughput per query, measured while 10 queries ran at once:
+
+| Query | A, GB/s per query | B, GB/s per query | B, 10 concurrent combined |
+|---|---:|---:|---:|
+| Q1 full scan (99.4 / 94.6 GB) | 4.6 | 9.5 | ~95 GB/s |
+| Q2 aggregate (13.4 / 8.4 GB) | 0.8 | 0.6 | ~6 GB/s |
+
+Even with 10 full scans sharing the service, each scan of 102,400 small files ran at 4.6 GB/s. The per-file round trips are hidden behind a large fleet. EMR has 128 vCPU and DuckDB 4 vCPU, so each core opens many files one after another and pays the latency in sequence. Athena does not publish its capacity, so this point is an inference from throughput, not a measurement of fleet size.
+
+**Why Athena wins Q1 on B.** Q1 reads all 11 columns of ~95 GB, so it is bound by read and decode throughput. On table B each Athena Q1 ran at ~9.5 GB/s while sharing the service with 9 others; EMR ran it alone on 128 vCPU at ~4.7 GB/s (94.5 GB in 20.3 s). Athena also splits each 485 MB file into many ~2 MB ranged reads, so one file is read by many workers in parallel.
+
+**Why EMR wins Q2–Q4 on B.** These queries read few columns and are not I/O-bound: Athena's Q2 on B processed only 0.6 GB/s and still took 13.7 s. The bottleneck is elsewhere in Athena's query stages. Our data does not show where (no per-stage statistics were collected), so that part is **not verified**. The margins are small: EMR 12.5 s vs Athena 13.9 s on Q2, and 7.9 s vs 8.4 s on Q4.
+
+### Is the cross-engine comparison fair?
+
+**Why the setups differ.**
+
+| Setting | Athena | EMR Serverless | DuckDB | Reason |
+|---|---|---|---|---|
+| Concurrency | 10 | 1 | 1 | The original test plan asked for a concurrent load test on Athena, to look for throttling and 503s. EMR was added later to measure cost on a time-billed engine; on a fixed 128-vCPU cluster, running queries one at a time gives each query the whole cluster and a clean billed-time number. DuckDB at concurrency 2 reached 8.1 GB RSS on the 16 GB host and threatened other workloads, so it was rerun at 1 with `memory_limit=3GB` |
+| Samples per query and table | 50 (10 concurrent × 5 rounds) | 5 (rounds), being rerun at 20 | 1 | Athena is fast and billed per query, so 50 samples were cheap. EMR was first run at 5 rounds to keep it short. One DuckDB round took about 45 minutes (Q2 on A alone took 13.6 min), so more rounds were not practical on this host |
+
+**What is unfair.**
+- **Compute is not matched.** Athena's capacity is not visible and is clearly much larger; EMR had 128 vCPU; DuckDB had 4 vCPU. Absolute latencies say as much about the compute given to each engine as about the engine.
+- **Concurrency works against Athena.** Its P50 and P95 were measured with 10 queries sharing the service, while EMR and DuckDB ran one query at a time. Athena's single-query latency is probably lower than shown, so its numbers are conservative.
+- **Samples are not matched.** With 1 DuckDB sample and 5 EMR samples, P95 is not comparable across engines (see the 20-round EMR rerun). One pre-compaction baseline showed single Athena runs differing by up to 126%.
+- **Cost is not on the same basis.** Athena bills per TB, EMR per vCPU-hour and GB-hour, DuckDB per instance hour; DuckDB's instance cost was not measured per query.
+
+**What still holds.**
+- **The A-vs-B comparison within each engine is fair.** Both tables ran under the same engine, settings and time window, with arms alternated on Athena. The direction and size of the compaction effect per engine are the main result.
+- **Large gaps between engines hold up**: DuckDB on 4 vCPU being 6–48× slower, and Q3 getting slower on Athena and DuckDB but not on Spark.
+- **Small gaps do not**: EMR vs Athena on Q2 and Q4 on table B (about 10%) is within the noise of this setup.
+
+**What a fair engine comparison would need:** the same concurrency (for example 1 and 10 on every engine), the same number of samples (20 or more), and either equal compute or an equal-cost budget per engine. For example, run Athena at concurrency 1 for 20 rounds (about 4.5 TB scanned, about $23), and run DuckDB on an instance sized to a comparable cost.
 
 ### Findings
 
@@ -241,7 +289,7 @@ DuckDB 通过 `ATTACH '<bucket arn>' (TYPE iceberg, ENDPOINT_TYPE s3_tables)` �
 | 5xxErrors | 1 | 0 | |
 
 - **在按时间计费的引擎上，compaction 同时降低查询费用和延迟。** 同样 21 个查询，EMR 计费的计算量少了 69%。Athena 按 TB 计费，扫描量基本不变（5.74 TB 对 5.40 TB）。这正是成本模型第 4 点预测的情况。
-- **Spark 上 GET 请求少了 91%，Athena 上只少了 34%。** Spark 把每个 1 MB 文件当作一个独立的 split 打开，要发多次请求（footer、各列数据块），所以每次扫描每个小文件约 32 次 GET。合并后的大文件则按更大的范围读取。
+- **Spark 上 GET 请求少了 91%，Athena 上只少了 34%。** Spark 对每个 1 MB 文件分别请求 footer 和各列数据块：每个查询每个小文件约 1.5 次 GET（332 万次 GET ÷ 21 个查询 ÷ 102,400 个文件）。对 485 MB 的文件，每个查询约 71 次 GET，每次约 7 MB。（本页早先的版本写的是“每次扫描每个小文件约 32 次 GET”，32 其实是 21 个查询合计对每个文件的 GET 数，不是每个查询的。）
 - **Spark 在选择性查询上没有变慢**（+4%，在噪声范围内），而 Athena（+116%）和 DuckDB（+61%）都变慢了。Spark 把 485 MB 的文件切成 128 MB 的 split，仍能按 Parquet 统计信息跳过 row group。B 的下载字节数多了 12%，与剪枝效果变弱相符。
 - 没有查询失败。A 在 330 万次请求中有 1 个服务端错误，已重试。
 
@@ -292,6 +340,54 @@ DuckDB 通过 `ATTACH '<bucket arn>' (TYPE iceberg, ENDPOINT_TYPE s3_tables)` �
 - **在两个并行引擎里，EMR Spark 从 compaction 中获益最多**，在表 B 上成为 Q2、Q3、Q4 最快的引擎。它也是唯一一个查询费用大幅下降（-69%）的引擎，因为它按时间计费。
 - **时间过滤查询（Q3）上，各引擎的表现有本质差别。** binpack 之后，Athena 和 DuckDB 失去了文件级 min/max 剪枝，变慢了：Athena 慢 116%，扫描费用变成 29 倍。Spark 速度不变，因为它仍能跳过大文件内部的 row group。
 - **4 vCPU 主机上的 DuckDB 在 100 GB 规模下比最快的引擎慢 6–48 倍**，不适合这个规模的全表扫描。它只花实例时长，而 compaction 对它查询时间的改善也最大。
+
+### 为什么 Athena 对小文件最不敏感，以及为什么它在表 B 的 Q1 上也最快
+
+**1. Athena 对每个小文件做的工作最少（实测）。** 根据 CloudWatch 合计数，每个查询对每个数据文件的 GET 次数：
+
+| 引擎 | 每个 1 MB 小文件（A） | 每个 485 MB 文件（B） |
+|---|---:|---:|
+| Athena（1,547 万 ÷ 200 个查询，1,025 万 ÷ 200） | **0.76** | 256（每次约 2 MB） |
+| EMR Spark（332 万 ÷ 21，30 万 ÷ 21） | 1.54 | 71（每次约 7 MB） |
+
+Athena 一次请求就读完整个小文件：Trino 对小于 `parquet.small-file-threshold`（3 MB）的 Parquet 文件一次读完，而 Q3 又剪枝掉了大部分文件，所以平均值低于 1。Spark 则分别请求 footer 和各列数据块。
+
+**2. Athena 每个查询的固定开销很小（实测）。** 所有查询的排队时间中位数都是 0.10 秒。规划 102,400 个文件用 1.40–1.55 秒，规划 200 个文件用 0.19–0.24 秒。总耗时几乎全部是引擎执行时间。
+
+**3. Athena 把打开文件的工作分摊给多得多的 worker（根据吞吐推断）。** 10 个查询同时运行时，每个查询的引擎吞吐：
+
+| 查询 | A，每个查询 GB/秒 | B，每个查询 GB/秒 | B，10 个并发合计 |
+|---|---:|---:|---:|
+| Q1 全表扫描（99.4 / 94.6 GB） | 4.6 | 9.5 | 约 95 GB/秒 |
+| Q2 聚合（13.4 / 8.4 GB） | 0.8 | 0.6 | 约 6 GB/秒 |
+
+即使 10 个全表扫描同时共享服务，每个扫描 102,400 个小文件的查询仍能达到 4.6 GB/秒。每个文件的往返延迟被大规模集群掩盖了。EMR 只有 128 vCPU，DuckDB 只有 4 vCPU，每个核要依次打开很多文件，延迟是串行累加的。Athena 没有公开它的容量，所以这一点是根据吞吐推断的，不是对集群规模的实测。
+
+**为什么 Athena 在表 B 的 Q1 上最快。** Q1 读取约 95 GB 中全部 11 列，瓶颈是读取和解码的吞吐。在表 B 上，Athena 每个 Q1 在与另外 9 个查询共享服务的情况下仍有约 9.5 GB/秒；EMR 独占 128 vCPU 单独运行，约 4.7 GB/秒（20.3 秒读完 94.5 GB）。Athena 还把每个 485 MB 文件拆成许多约 2 MB 的分段读取，一个文件由很多 worker 并行读。
+
+**为什么在表 B 上 EMR 赢了 Q2–Q4。** 这些查询只读少数几列，不受 I/O 限制：Athena 在 B 上跑 Q2 只处理了 0.6 GB/秒，仍然用了 13.7 秒。瓶颈在 Athena 查询阶段的其他地方，但我们的数据看不出具体在哪里（没有收集分阶段统计），所以这部分**未核实**。差距也很小：Q2 是 EMR 12.5 秒对 Athena 13.9 秒，Q4 是 7.9 秒对 8.4 秒。
+
+### 这个横向对比公平吗？
+
+**为什么三个引擎的设置不同。**
+
+| 设置 | Athena | EMR Serverless | DuckDB | 原因 |
+|---|---|---|---|---|
+| 并发 | 10 | 1 | 1 | 最初的测试方案要求对 Athena 做并发压测，用来观察限流和 503。EMR 是后来为了测量按时间计费引擎的费用才加的；在固定 128 vCPU 的集群上一次跑一个查询，每个查询能独占整个集群，计费时间也干净。DuckDB 在 2 并发时进程占到 8.1 GB RSS，在 16 GB 的主机上影响到其他负载，所以改为 1 并发并设置 `memory_limit=3GB` 重跑 |
+| 每个查询每张表的样本数 | 50（10 并发 × 5 轮） | 5（轮），正在以 20 轮重跑 | 1 | Athena 快，而且按查询计费，跑 50 个样本成本很低。EMR 第一次只跑 5 轮，是为了缩短时间。DuckDB 一轮大约 45 分钟（仅 A 表的 Q2 就用了 13.6 分钟），在这台主机上跑更多轮不现实 |
+
+**不公平的地方。**
+- **算力没有对齐。** Athena 的容量不可见，而且显然大得多；EMR 是 128 vCPU；DuckDB 是 4 vCPU。绝对延迟既反映引擎本身，也反映给它的算力。
+- **并发设置对 Athena 不利。** Athena 的 P50 和 P95 是在 10 个查询共享服务时测的，EMR 和 DuckDB 一次只跑一个查询。Athena 单查询的延迟很可能比表中更低，所以它的数字是偏保守的。
+- **样本数没有对齐。** DuckDB 只有 1 个样本，EMR 只有 5 个，P95 在引擎之间不可比（见 EMR 20 轮重跑）。compaction 之前的基线也显示，Athena 单次运行之间最多相差 126%。
+- **费用口径不同。** Athena 按 TB 计费，EMR 按 vCPU-小时和 GB-小时，DuckDB 按实例时长，而 DuckDB 的实例费用没有按查询测量。
+
+**仍然成立的结论。**
+- **每个引擎内部 A 与 B 的对比是公平的。** 两张表在同一个引擎、同样设置、同一个时间窗内运行，Athena 上还交替执行。各引擎内 compaction 带来的变化方向和幅度，是这次测试的主要结论。
+- **引擎之间的大差距成立**：4 vCPU 上的 DuckDB 慢 6–48 倍；Q3 在 Athena 和 DuckDB 上变慢、在 Spark 上没有。
+- **小差距不成立**：表 B 上 Q2 和 Q4 的 EMR 与 Athena 之差（约 10%）在这套设置的噪声范围内。
+
+**要做公平的引擎对比，需要：** 相同的并发（例如每个引擎都跑 1 和 10）、相同的样本数（20 个以上），以及相同的算力或相同的费用预算。例如：Athena 以 1 并发跑 20 轮（约扫描 4.5 TB，约 $23），DuckDB 换到费用相当的实例上跑。
 
 ### 结论
 
