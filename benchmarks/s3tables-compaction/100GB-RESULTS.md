@@ -1,0 +1,234 @@
+# Results: 100 GB, compaction off (A) vs. on (B) / 实测结果：100 GB，关闭（A）与开启（B）compaction
+
+Run date 2026-11-29, us-east-1. Raw data in [`results/`](results/).
+运行日期 2026-11-29，us-east-1；原始数据见 [`results/`](results/)。
+
+## English
+
+### Setup as measured
+
+| | A: compaction disabled | B: compaction default (auto / binpack, 512 MB target) |
+|---|---|---|
+| Written | 04:20–04:29 UTC, one EMR Serverless Spark job (EMR 7.12, 32 executors), identical rows | same job, same rows |
+| Files after load | 102,400 × 1.00 MB (avg 1,046,501 B) | 102,400 × 1.00 MB |
+| Compaction | none (`status: disabled` set before data landed) | **ran at 07:38:42 UTC, 3 h 10 min after the load committed** |
+| Files at query time | 102,400 × 1.00 MB | **200 × 484.5 MB** |
+
+S3 Tables gives no way to trigger compaction on demand. In this run the first post-load compaction started more than three hours after the write. A pipeline that reads right after writing will hit the small-file layout during that window.
+
+### Athena: 10 concurrent × 4 queries × 5 rounds per table, arms alternated (400 queries, 0 failures)
+
+| Query | Arm | P50 total s | P95 total s | P50 planning s | GB scanned / query | P50 vs A |
+|---|---|---:|---:|---:|---:|---:|
+| Q1 full scan, all columns | A | 21.76 | 52.42 | 1.55 | 99.44 | |
+| | B | **10.21** | **25.07** | 0.24 | 94.55 | **-53%** |
+| Q2 aggregate, 3 columns | A | 17.09 | 40.42 | 1.40 | 13.42 | |
+| | B | 13.86 | 26.56 | 0.23 | 8.37 | -19% |
+| Q3 one-week time filter | A | **3.09** | **4.80** | 0.76 | **0.11** | |
+| | B | 6.67 | 15.75 | 0.21 | 3.18 | **+116%** |
+| Q4 group-by top-20 | A | 13.53 | 29.43 | 1.52 | 4.57 | |
+| | B | 8.39 | 30.45 | 0.19 | 4.49 | -38% |
+
+Pre-compaction A/A baseline (one query each on the two still-identical tables): the same query differed by up to 126% between runs (`results/baseline_precompaction_*.json`). Treat any single-run comparison as noise.
+
+### CloudWatch S3 Tables request metrics, load-test window 07:41–08:08 UTC
+
+| Metric (sum) | A | B | B vs A |
+|---|---:|---:|---:|
+| GetRequests | 15,468,123 | 10,247,607 | -34% |
+| GETs per query (÷ 200) | ~77,300 | ~51,200 | |
+| BytesDownloaded | 16.19 TB | 6.46 TB | **-60%** |
+| 5xxErrors | 2 | 0 | |
+| 4xxErrors | 0 | 0 | |
+
+No query failed and no throttling surfaced in Athena. At 100 GB and 10-way concurrency, the S3 Tables request rate stayed below the level that produces visible 503s: 2 server errors out of 15.5 M requests, all retried transparently.
+
+### DuckDB 2.0.1 on the EC2 host (4 vCPU, 16 GB, `memory_limit=3GB`), 1 run per query
+
+| Query | A s | B s | B vs A |
+|---|---:|---:|---:|
+| Q1 | 409.2 | 217.1 | -47% |
+| Q2 | 814.5 | 92.8 | **-89%** |
+| Q3 | **15.6** | 25.1 | +61% |
+| Q4 | 367.0 | 120.5 | -67% |
+
+DuckDB was run with `ATTACH '<bucket arn>' (TYPE iceberg, ENDPOINT_TYPE s3_tables)`, the same method as duckdb-scenarios-explorer scenario 09. One process on one host has far less parallelism than Athena, so the small-file penalty shows up much more strongly: Q2 took 13.6 minutes on A against 1.5 minutes on B. The first attempt at 2-way concurrency without a memory limit reached 8.1 GB RSS and was stopped; set `memory_limit` when you run this.
+
+### EMR Serverless Spark: same 4 queries, 5 rounds, one job per table (run 2026-11-29 15:41–16:07 UTC)
+
+`07_run_emr_queries.sh`: emr-7.12.0, 32 executors × 4 vCPU, dynamic allocation off, Iceberg catalog cache off. Each job runs one warm-up `count(*)` and then the 4 queries one after another, so each query gets the whole cluster. Raw data: `results/emr_query_{a,b}_20261129T154102*.json`.
+
+| Query | A P50 s | A P95 s | B P50 s | B P95 s | P50 B vs A |
+|---|---:|---:|---:|---:|---:|
+| Q1 full scan | 40.06 | 92.86 | **20.33** | 35.36 | **-49%** |
+| Q2 aggregate | 84.94 | 108.26 | **12.51** | 28.08 | **-85%** |
+| Q3 time filter | 2.60 | 3.41 | 2.72 | 4.33 | +4% |
+| Q4 top-20 | 36.23 | 62.05 | **7.89** | 9.45 | **-78%** |
+
+| | A: 102,400 files | B: 200 files | B vs A |
+|---|---:|---:|---:|
+| Job wall time (21 queries) | 997 s | 330 s | -67% |
+| Billed vCPU-hours | 35.18 | 10.84 | -69% |
+| Billed memory GB-hours | 140.72 | 43.34 | -69% |
+| **EMR cost** ($0.052624/vCPU-h, $0.0057785/GB-h) | **$2.66** | **$0.82** | **-69%** |
+| Cost per query | $0.133 | $0.041 | |
+| S3 Tables GetRequests (CloudWatch, job window) | 3,317,835 | 299,016 | **-91%** |
+| GETs per query (÷ 21 incl. warm-up) | ~158,000 | ~14,200 | |
+| BytesDownloaded | 1.93 TB | 2.16 TB | +12% |
+| 5xxErrors | 1 | 0 | |
+
+- **On a time-billed engine, compaction cuts query cost as well as latency.** EMR billed 69% less compute for the same 21 queries. On Athena the per-TB bill stayed flat (5.74 vs 5.40 TB). This is the case predicted in point 4 of the cost model.
+- **GETs fell 91% on Spark, against 34% on Athena.** Spark opens each 1 MB file as its own split with several requests (footer, column chunks), so it made about 32 GETs per small file per scan. On compacted files it reads larger ranges.
+- **Spark did not lose on the selective query** (+4%, within noise), while Athena (+116%) and DuckDB (+61%) did. Spark splits the 485 MB files into 128 MB splits and still skips row groups by Parquet statistics. Bytes downloaded were 12% higher on B, which fits that less effective pruning.
+- No query failed. A had 1 server error out of 3.3 M requests, which was retried.
+
+### Findings
+
+1. **Compaction helps scans, as expected.** Athena P50 fell 53% on the full scan, and P95 fell by about half. Planning time fell from about 1.5 s to 0.2 s, because the planner handles 200 files instead of 102,400.
+2. **Compaction made the selective query slower on Athena (+116%) and DuckDB (+61%)**. Spark was unaffected (+4%). The data was written in `pickup_ts` order, so each 1 MB file covered a narrow time range and Iceberg min/max pruning skipped almost everything: 0.11 GB scanned. Binpack merged those files into 485 MB files that each span a wide time range, and pruning had little left to skip: 3.18 GB scanned. **If you filter on a column, define a sort order so `auto` compaction uses `sort`**, which costs $0.01/GB instead of $0.005, or partition on that column.
+3. **The request saving is smaller than the price model assumed.** Athena used about 250 ranged GETs per 485 MB file (~2 MB per GET), not the 65 the model assumed with ~8 MB ranges. GETs fell 34%, not 87%. Bytes downloaded fell 60%, because Athena reads a whole small file in one request even when only 3 columns are needed.
+4. **Bytes billed by Athena barely moved**: 5.74 TB on A vs 5.40 TB on B across 200 queries each. The model's point stands: on Athena, compaction pays off in time, not in scan dollars.
+5. **On EMR Serverless, which bills by time, compaction cut query cost by 69%** ($2.66 to $0.82 for 21 queries) and GETs by 91%. Whether compaction saves money depends on how the engine bills: time-billed engines save, per-TB engines mostly do not.
+
+### What this run cost
+
+| Item | Amount | Source |
+|---|---:|---|
+| Athena, all runs incl. baseline (11.37 TB scanned) | $56.85 | sum of `DataScannedInBytes` × $5/TB |
+| EMR Serverless query benchmark (A $2.66 + B $0.82) | $3.48 | `billedResourceUtilization` |
+| S3 Tables GETs during the EMR query run (3.62 M) | ~$1.45 | CloudWatch × $0.0004/1k |
+| S3 Tables GETs during the load test (25.7 M) | ~$10.29 | CloudWatch × $0.0004/1k |
+| Compaction of B (102,400 objects, 100 GB) | ~$0.70 | price list (estimate) |
+| EMR Serverless writer (9 job runs, 22.68 vCPU-h, 90.72 GB-h) | ~$1.72 | `billedResourceUtilization`, see below |
+| Storage + monitoring (200 GB, ~205 k objects), per month | ~$5.30 + $5.12 (A's 102,400 objects plus B's pre-compaction files until they are deleted) | price list (estimate) |
+
+#### EMR Serverless was used only to write the data
+
+Application `iceberg-bench-writer`, emr-7.12.0, x86. It auto-stops after 5 min idle, so a stopped application costs nothing. Usage is each job's `billedResourceUtilization`. Prices for us-east-1: $0.052624 per vCPU-hour from the Price List API (`USE1-EMR-SERVERLESS-vCPUHours`), and $0.0057785 per GB-hour from the public list price.
+
+| Job | Duration | vCPU-hours | Memory GB-hours | Cost |
+|---|---:|---:|---:|---:|
+| load (2 × 102,400 files, 32 executors) | 475 s | 16.01 | 64.06 | $1.21 |
+| create (empty tables) | 69 s | 2.21 | 8.84 | $0.17 |
+| calibrate × 2 (successful) | 70 s each | 0.42 | 1.70 | $0.03 |
+| 5 failed debugging runs (catalog setup) | 55–984 s | 4.03 | 16.12 | $0.31 |
+| **Total** | | **22.68** | **90.72** | **≈ $1.72** |
+
+Writing 200 GB as 204,800 small files took 8 minutes and cost about $1.21. The writer is a negligible part of the bill compared with the queries.
+
+Cost Explorer splits by usage type (`Tables-MonitoredObjects`, `Tables-CompactedObjects`, `Tables-ProcessedBytes`, `Tables-Requests-Tier1/2`) arrive about 24 h after usage; run `python3 06_collect_metrics.py --cost 2026-11-29 2026-11-30` and add the table here. Activate the `bench` / `arm` cost allocation tags first if you want per-arm cost.
+
+## 中文
+
+### 实测条件
+
+| | A：关闭 compaction | B：默认 compaction（auto / binpack，目标 512 MB） |
+|---|---|---|
+| 写入 | 04:20–04:29 UTC，由一个 EMR Serverless Spark 作业写入（EMR 7.12，32 个 executor），行完全相同 | 同一个作业、相同的行 |
+| 写入后的文件 | 102,400 × 1.00 MB（平均 1,046,501 字节） | 102,400 × 1.00 MB |
+| Compaction | 无（在数据写入之前设置了 `status: disabled`） | **在 07:38:42 UTC 运行，比写入提交晚 3 小时 10 分钟** |
+| 查询时的文件 | 102,400 × 1.00 MB | **200 × 484.5 MB** |
+
+S3 Tables 无法按需触发 compaction。这次运行中，写入后的第一次 compaction 在写入完成三个多小时后才开始。写完马上就读的数据管道，在这段时间里读到的仍是小文件布局。
+
+### Athena：每张表 10 并发 × 4 个查询 × 5 轮，两边交替运行（共 400 个查询，0 失败）
+
+| 查询 | 表 | P50 总耗时 秒 | P95 总耗时 秒 | P50 规划耗时 秒 | 每次扫描 GB | P50 相比 A |
+|---|---|---:|---:|---:|---:|---:|
+| Q1 全列全表扫描 | A | 21.76 | 52.42 | 1.55 | 99.44 | |
+| | B | **10.21** | **25.07** | 0.24 | 94.55 | **-53%** |
+| Q2 聚合，3 列 | A | 17.09 | 40.42 | 1.40 | 13.42 | |
+| | B | 13.86 | 26.56 | 0.23 | 8.37 | -19% |
+| Q3 一周时间过滤 | A | **3.09** | **4.80** | 0.76 | **0.11** | |
+| | B | 6.67 | 15.75 | 0.21 | 3.18 | **+116%** |
+| Q4 group-by Top-20 | A | 13.53 | 29.43 | 1.52 | 4.57 | |
+| | B | 8.39 | 30.45 | 0.19 | 4.49 | -38% |
+
+compaction 之前的 A/A 基线（在两张仍完全相同的表上各跑一次每个查询）：同一个查询两次运行最多相差 126%（`results/baseline_precompaction_*.json`）。任何只跑一次的对比都应视为噪声。
+
+### CloudWatch S3 Tables 请求指标，压测时间窗 07:41–08:08 UTC
+
+| 指标（合计） | A | B | B 相比 A |
+|---|---:|---:|---:|
+| GetRequests | 15,468,123 | 10,247,607 | -34% |
+| 每个查询的 GET 数（÷ 200） | ~77,300 | ~51,200 | |
+| BytesDownloaded | 16.19 TB | 6.46 TB | **-60%** |
+| 5xxErrors | 2 | 0 | |
+| 4xxErrors | 0 | 0 | |
+
+没有查询失败，Athena 也没有表现出限流。在 100 GB、10 并发的规模下，S3 Tables 的请求速率没有达到会出现可见 503 的程度：1,550 万次请求中只有 2 个服务端错误，都已被透明重试。
+
+### DuckDB 2.0.1，在 EC2 主机上运行（4 vCPU、16 GB、`memory_limit=3GB`），每个查询跑 1 次
+
+| 查询 | A 秒 | B 秒 | B 相比 A |
+|---|---:|---:|---:|
+| Q1 | 409.2 | 217.1 | -47% |
+| Q2 | 814.5 | 92.8 | **-89%** |
+| Q3 | **15.6** | 25.1 | +61% |
+| Q4 | 367.0 | 120.5 | -67% |
+
+DuckDB 通过 `ATTACH '<bucket arn>' (TYPE iceberg, ENDPOINT_TYPE s3_tables)` 读表，与 duckdb-scenarios-explorer 场景 09 的写法相同。单机单进程的并行度远低于 Athena，所以小文件的影响明显得多：Q2 在 A 上用了 13.6 分钟，在 B 上只要 1.5 分钟。第一次用 2 并发、不设内存上限运行时，进程内存（RSS）达到 8.1 GB，被我停掉了。运行这套脚本时请设置 `memory_limit`。
+
+### EMR Serverless Spark：同样 4 个查询、5 轮，每张表一个作业（运行于 2026-11-29 15:41–16:07 UTC）
+
+`07_run_emr_queries.sh`：emr-7.12.0，32 个 executor × 4 vCPU，关闭动态分配，关闭 Iceberg catalog 缓存。每个作业先跑一次预热的 `count(*)`，再依次跑 4 个查询，这样每个查询都能用上整个集群。原始数据：`results/emr_query_{a,b}_20261129T154102*.json`。
+
+| 查询 | A P50 秒 | A P95 秒 | B P50 秒 | B P95 秒 | P50 B 相比 A |
+|---|---:|---:|---:|---:|---:|
+| Q1 全表扫描 | 40.06 | 92.86 | **20.33** | 35.36 | **-49%** |
+| Q2 聚合 | 84.94 | 108.26 | **12.51** | 28.08 | **-85%** |
+| Q3 时间过滤 | 2.60 | 3.41 | 2.72 | 4.33 | +4% |
+| Q4 Top-20 | 36.23 | 62.05 | **7.89** | 9.45 | **-78%** |
+
+| | A：102,400 个文件 | B：200 个文件 | B 相比 A |
+|---|---:|---:|---:|
+| 作业总耗时（21 个查询） | 997 秒 | 330 秒 | -67% |
+| 计费 vCPU-小时 | 35.18 | 10.84 | -69% |
+| 计费内存 GB-小时 | 140.72 | 43.34 | -69% |
+| **EMR 费用**（$0.052624/vCPU-小时，$0.0057785/GB-小时） | **$2.66** | **$0.82** | **-69%** |
+| 每个查询的费用 | $0.133 | $0.041 | |
+| S3 Tables GetRequests（CloudWatch，作业时间窗） | 3,317,835 | 299,016 | **-91%** |
+| 每个查询的 GET 数（÷ 21，含预热） | ~158,000 | ~14,200 | |
+| BytesDownloaded | 1.93 TB | 2.16 TB | +12% |
+| 5xxErrors | 1 | 0 | |
+
+- **在按时间计费的引擎上，compaction 同时降低查询费用和延迟。** 同样 21 个查询，EMR 计费的计算量少了 69%。Athena 按 TB 计费，扫描量基本不变（5.74 TB 对 5.40 TB）。这正是成本模型第 4 点预测的情况。
+- **Spark 上 GET 请求少了 91%，Athena 上只少了 34%。** Spark 把每个 1 MB 文件当作一个独立的 split 打开，要发多次请求（footer、各列数据块），所以每次扫描每个小文件约 32 次 GET。合并后的大文件则按更大的范围读取。
+- **Spark 在选择性查询上没有变慢**（+4%，在噪声范围内），而 Athena（+116%）和 DuckDB（+61%）都变慢了。Spark 把 485 MB 的文件切成 128 MB 的 split，仍能按 Parquet 统计信息跳过 row group。B 的下载字节数多了 12%，与剪枝效果变弱相符。
+- 没有查询失败。A 在 330 万次请求中有 1 个服务端错误，已重试。
+
+### 结论
+
+1. **compaction 对扫描类查询有效，符合预期。** Athena 全表扫描的 P50 下降 53%，P95 大约减半。规划时间从约 1.5 秒降到 0.2 秒，因为规划器要处理的文件从 102,400 个变成了 200 个。
+2. **compaction 让选择性查询在 Athena（+116%）和 DuckDB（+61%）上变慢**，Spark 不受影响（+4%）。数据按 `pickup_ts` 顺序写入，每个 1 MB 文件只覆盖很窄的时间段，Iceberg 的 min/max 剪枝几乎能跳过所有文件：只扫描 0.11 GB。binpack 把这些文件合并成 485 MB 的大文件，每个文件跨越很长的时间段，剪枝能跳过的就很少了：扫描 3.18 GB。**如果经常按某一列过滤，应在表上定义 sort order，让 `auto` compaction 使用 `sort` 策略**（费用为 $0.01/GB，binpack 为 $0.005/GB），或者按这一列分区。
+3. **请求次数的节省小于单价模型的假设。** Athena 读一个 485 MB 文件用了约 250 次分段 GET（每次约 2 MB），而模型按约 8 MB 一段假设为 65 次。所以 GET 只少了 34%，不是 87%。下载字节数少了 60%，因为小文件即使只需要 3 列，Athena 也会用一次请求读完整个文件。
+4. **Athena 计费的扫描量几乎没变**：每张表 200 个查询，A 为 5.74 TB，B 为 5.40 TB。模型的结论依然成立：在 Athena 上，compaction 节省的是时间，不是扫描费。
+5. **在按时间计费的 EMR Serverless 上，compaction 让查询费用降低 69%**（21 个查询从 $2.66 降到 $0.82），GET 减少 91%。compaction 能否省钱取决于引擎的计费方式：按时间计费的引擎能省，按 TB 计费的引擎大多省不了。
+
+### 本次花费
+
+| 项目 | 金额 | 来源 |
+|---|---:|---|
+| Athena，所有运行含基线（扫描 11.37 TB） | $56.85 | `DataScannedInBytes` 合计 × $5/TB |
+| EMR Serverless 查询测试（A $2.66 + B $0.82） | $3.48 | `billedResourceUtilization` |
+| EMR 查询测试期间的 S3 Tables GET（362 万次） | ~$1.45 | CloudWatch × $0.0004/千次 |
+| Athena 压测期间的 S3 Tables GET（2,570 万次） | ~$10.29 | CloudWatch × $0.0004/千次 |
+| B 的 compaction（102,400 个对象，100 GB） | ~$0.70 | 价目表（估算） |
+| EMR Serverless 写入（9 个作业，22.68 vCPU-小时，90.72 GB-小时） | ~$1.72 | `billedResourceUtilization`，见下表 |
+| 存储 + 监控（200 GB，约 20.5 万个对象），每月 | ~$5.30 + $5.12（A 的 102,400 个对象，加上 B 在删除前的 compaction 前旧文件） | 价目表（估算） |
+
+#### EMR Serverless 只用来写数据
+
+应用 `iceberg-bench-writer`，emr-7.12.0，x86。空闲 5 分钟后自动停止，停止状态下不产生费用。用量取自每个作业的 `billedResourceUtilization`。us-east-1 单价：vCPU 为 $0.052624/小时，来自 Price List API（`USE1-EMR-SERVERLESS-vCPUHours`）；内存为 $0.0057785/GB-小时，来自公开价目表。
+
+| 作业 | 耗时 | vCPU-小时 | 内存 GB-小时 | 费用 |
+|---|---:|---:|---:|---:|
+| load（2 × 102,400 个文件，32 个 executor） | 475 秒 | 16.01 | 64.06 | $1.21 |
+| create（建空表） | 69 秒 | 2.21 | 8.84 | $0.17 |
+| calibrate × 2（成功） | 各 70 秒 | 0.42 | 1.70 | $0.03 |
+| 5 个调试失败的作业（catalog 配置） | 55–984 秒 | 4.03 | 16.12 | $0.31 |
+| **合计** | | **22.68** | **90.72** | **≈ $1.72** |
+
+把 200 GB 写成 204,800 个小文件用了 8 分钟，约 $1.21。与查询费用相比，写入费用可以忽略。
+
+Cost Explorer 按 usage type（`Tables-MonitoredObjects`、`Tables-CompactedObjects`、`Tables-ProcessedBytes`、`Tables-Requests-Tier1/2`）拆分的费用约在用量发生 24 小时后才出现。届时运行 `python3 06_collect_metrics.py --cost 2026-11-29 2026-11-30`，把表格补到这里。如果要按表（A/B）拆分费用，需要先激活 `bench` / `arm` 成本分配标签。
