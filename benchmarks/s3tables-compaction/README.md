@@ -5,11 +5,13 @@
 | Scenario | Status | Results |
 |---|---|---|
 | **100 GB** (`DATA_GB=100`): 102,400 × 1 MB files per table, A compaction off vs. B on; queried with Athena, DuckDB and EMR Serverless Spark | **Executed end to end on 2026-11-29, us-east-1** | **[100GB-RESULTS.md](100GB-RESULTS.md)** |
+| **100 GB, fair engine comparison**: Athena, EMR Serverless (64 vCPU) and DuckDB on EC2 c7gn.16xlarge (64 vCPU), each at concurrency 1 (20 samples) and 10 (10 samples); plus EMR at 128 vCPU for 20 rounds | **Executed on 2026-11-30, us-east-1** (`run_fair.sh`, `09_fair_summary.py`) | [100GB-RESULTS.md → Fair engine comparison](100GB-RESULTS.md#fair-engine-comparison-run-2026-11-30-0431-0925-utc) |
 | 10 GB and 1 TB | Not run. The rows for them in the cost table below are estimates only | – |
 
 | 场景 | 状态 | 结果 |
 |---|---|---|
 | **100 GB**（`DATA_GB=100`）：每张表 102,400 个 1 MB 文件，A 关闭 compaction、B 开启；分别用 Athena、DuckDB 和 EMR Serverless Spark 查询 | **已于 2026-11-29 在 us-east-1 完整执行** | **[100GB-RESULTS.md](100GB-RESULTS.md)** |
+| **100 GB 公平引擎对比**：Athena、EMR Serverless（64 vCPU）和 EC2 c7gn.16xlarge 上的 DuckDB（64 vCPU），每个引擎都跑 1 并发（20 个样本）和 10 并发（10 个样本）；另加 128 vCPU 的 EMR 20 轮 | **已于 2026-11-30 在 us-east-1 执行**（`run_fair.sh`、`09_fair_summary.py`） | [100GB-RESULTS.md → 公平的引擎对比](100GB-RESULTS.md#公平的引擎对比运行于-2026-11-30-0431-0925-utc) |
 | 10 GB 和 1 TB | 未执行。下面费用表中这两行只是估算 | – |
 
 The price-only model is in [docs/02-compaction-cost-model.md](../../docs/02-compaction-cost-model.md). This benchmark measures what the model cannot: latency, throttling and the real request counts.
@@ -40,6 +42,9 @@ Two **separate table buckets** are used so that CloudWatch request metrics (conf
 | 6 | `06_collect_metrics.py` | CloudWatch request metrics per bucket for a run window (request counts, 5xx / 503), and Cost Explorer by usage type (`Tables-MonitoredObjects`, `Tables-CompactedObjects`, `Tables-ProcessedBytes`, `Tables-Requests-Tier1/2`, Athena `DataScannedInTB`) |
 | 7 | `07_run_emr_queries.sh` | Same queries on EMR Serverless Spark, one job per arm (`07_spark_query.py`), so each arm's billed vCPU-hours come from its own job |
 | 8 | `08_summarize_emr.py` | P50/P95 per query and arm, plus billed usage and cost of the two EMR query jobs |
+| 10 | `10_duckdb_ec2.sh` | `launch`: start an EC2 instance (default c7gn.16xlarge, 64 vCPU) that runs `05_duckdb_query.py` at concurrency 1 and 10 from user-data, uploads results to S3 under a per-run prefix and terminates itself (hard stop after 6 h). `wait`: download the results |
+| – | `run_fair.sh` | Fair cross-engine run: Athena, DuckDB on EC2 and EMR (16 executors = 64 vCPU), each at concurrency 1 (21 rounds, round 0 dropped) and 10 (1 round × 10). Stages run one after another and leave markers in `fair_state/`, so a rerun resumes |
+| 9 | `09_fair_summary.py` | P50/P95 per engine, query, table and concurrency, plus cost per query, from the fair run |
 | – | `status.sh` | One-shot progress report: latest EMR jobs, compaction config and status of A and B |
 | 9 | `99_teardown.sh` | Delete tables, namespaces, buckets; stop the EMR app |
 
@@ -89,6 +94,9 @@ A、B 放在**两个不同的表桶**里，因为 CloudWatch 请求指标按表�
 | 6 | `06_collect_metrics.py` | 按表桶取某个运行时间窗内的 CloudWatch 请求指标（请求数、5xx/503），以及 Cost Explorer 按 usage type 拆分的费用（`Tables-MonitoredObjects`、`Tables-CompactedObjects`、`Tables-ProcessedBytes`、`Tables-Requests-Tier1/2`、Athena `DataScannedInTB`） |
 | 7 | `07_run_emr_queries.sh` | 同一组查询在 EMR Serverless Spark 上跑，每张表一个作业（`07_spark_query.py`），这样每张表的计费 vCPU-小时都来自它自己的作业 |
 | 8 | `08_summarize_emr.py` | 按查询和表统计 P50/P95，并汇总两个 EMR 查询作业的计费用量和费用 |
+| 10 | `10_duckdb_ec2.sh` | `launch`：启动一台 EC2 实例（默认 c7gn.16xlarge，64 vCPU），通过 user-data 以 1 和 10 并发运行 `05_duckdb_query.py`，把结果上传到 S3 中本次运行专用的前缀下，然后自行终止（6 小时后强制关机）。`wait`：下载结果 |
+| – | `run_fair.sh` | 公平的跨引擎运行：Athena、EC2 上的 DuckDB 和 EMR（16 个 executor = 64 vCPU），每个引擎都跑 1 并发（21 轮，剔除第 0 轮）和 10 并发（1 轮 × 10）。各阶段依次运行，并在 `fair_state/` 留下标记，重跑时会从中断处继续 |
+| 9 | `09_fair_summary.py` | 根据公平运行的结果，按引擎、查询、表和并发统计 P50/P95，以及每个查询的费用 |
 | – | `status.sh` | 一次性进度报告：最近的 EMR 作业、A 和 B 的 compaction 配置与状态 |
 | 9 | `99_teardown.sh` | 删除表、namespace、表桶，停止 EMR 应用 |
 
