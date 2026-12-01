@@ -288,7 +288,7 @@ A comparison with both engines at 128 vCPU (DuckDB on c6in.32xlarge, EMR at conc
 
 1. **Compaction helps scans, as expected.** Athena P50 fell 53% on the full scan, and P95 fell by about half. Planning time fell from about 1.5 s to 0.2 s, because the planner handles 200 files instead of 102,400.
 2. **Compaction made the selective query slower on Athena (+116%) and DuckDB (+61%)**. Spark was unaffected (+4%). The data was written in `pickup_ts` order, so each 1 MB file covered a narrow time range and Iceberg min/max pruning skipped almost everything: 0.11 GB scanned. Binpack merged those files into 485 MB files that each span a wide time range, and pruning had little left to skip: 3.18 GB scanned. **If you filter on a column, define a sort order so `auto` compaction uses `sort`**, which costs $0.01/GB instead of $0.005, or partition on that column.
-3. **The request saving is smaller than the price model assumed.** Athena used about 250 ranged GETs per 485 MB file (~2 MB per GET), not the 65 the model assumed with ~8 MB ranges. GETs fell 34%, not 87%. Bytes downloaded fell 60%, because Athena reads a whole small file in one request even when only 3 columns are needed.
+3. **The request saving is smaller than the price model assumed.** Athena used about 250 ranged GETs per 485 MB file (~2 MB per GET), not the 65 the model assumed with ~8 MB ranges. GETs fell 34%, not the 87% the first model predicted. The model has since been corrected to the measured read size ([docs/02](../../docs/02-compaction-cost-model.md)): it now predicts -50% for GETs and -50% for the S3 Tables side (was -83%). Bytes downloaded fell 60%, because Athena reads a whole small file in one request even when only 3 columns are needed.
 4. **Bytes billed by Athena barely moved**: 5.74 TB on A vs 5.40 TB on B across 200 queries each. The model's point stands: on Athena, compaction pays off in time, not in scan dollars.
 5. **On EMR Serverless, which bills by time, compaction cut query cost by 69%** ($2.66 to $0.82 for 21 queries) and GETs by 91%. Whether compaction saves money depends on how the engine bills: time-billed engines save, per-TB engines mostly do not.
 
@@ -605,7 +605,7 @@ EMR 费用：A $9.10（3,321 秒），B $3.09（1,154 秒），每张表 80 个�
 
 1. **compaction 对扫描类查询有效，符合预期。** Athena 全表扫描的 P50 下降 53%，P95 大约减半。规划时间从约 1.5 秒降到 0.2 秒，因为规划器要处理的文件从 102,400 个变成了 200 个。
 2. **compaction 让选择性查询在 Athena（+116%）和 DuckDB（+61%）上变慢**，Spark 不受影响（+4%）。数据按 `pickup_ts` 顺序写入，每个 1 MB 文件只覆盖很窄的时间段，Iceberg 的 min/max 剪枝几乎能跳过所有文件：只扫描 0.11 GB。binpack 把这些文件合并成 485 MB 的大文件，每个文件跨越很长的时间段，剪枝能跳过的就很少了：扫描 3.18 GB。**如果经常按某一列过滤，应在表上定义 sort order，让 `auto` compaction 使用 `sort` 策略**（费用为 $0.01/GB，binpack 为 $0.005/GB），或者按这一列分区。
-3. **请求次数的节省小于单价模型的假设。** Athena 读一个 485 MB 文件用了约 250 次分段 GET（每次约 2 MB），而模型按约 8 MB 一段假设为 65 次。所以 GET 只少了 34%，不是 87%。下载字节数少了 60%，因为小文件即使只需要 3 列，Athena 也会用一次请求读完整个文件。
+3. **请求次数的节省小于单价模型的假设。** Athena 读一个 485 MB 文件用了约 250 次分段 GET（每次约 2 MB），而模型按约 8 MB 一段假设为 65 次。所以 GET 只少了 34%，不是第一版模型预测的 87%。模型已按实测的读取粒度修正（[docs/02](../../docs/02-compaction-cost-model.md)）：现在预测 GET 减少 50%，S3 Tables 侧费用减少 50%（原为 -83%）。下载字节数少了 60%，因为小文件即使只需要 3 列，Athena 也会用一次请求读完整个文件。
 4. **Athena 计费的扫描量几乎没变**：每张表 200 个查询，A 为 5.74 TB，B 为 5.40 TB。模型的结论依然成立：在 Athena 上，compaction 节省的是时间，不是扫描费。
 5. **在按时间计费的 EMR Serverless 上，compaction 让查询费用降低 69%**（21 个查询从 $2.66 降到 $0.82），GET 减少 91%。compaction 能否省钱取决于引擎的计费方式：按时间计费的引擎能省，按 TB 计费的引擎大多省不了。
 
