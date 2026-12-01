@@ -38,9 +38,14 @@ QUERIES_PER_MONTH = 1000
 # Small file (1 MB): Trino/Athena reads a Parquet file below the small-file
 # threshold (Trino default parquet.small-file-threshold = 3MB) in one request.
 GETS_PER_SMALL_FILE = 1
-# Large file (512 MB): 1 footer read + ranged column-chunk reads of ~8 MB
-# (Trino parquet.max-buffer-size default 8MB) for a full scan of all columns.
-RANGE_MB = 8
+# Large file (512 MB): 1 footer read + ranged reads. The first version assumed
+# ~8 MB per read (Trino parquet.max-buffer-size default), i.e. 65 GETs per file.
+# The 100 GB benchmark measured ~256 GETs per 485 MB file per Athena query
+# (CloudWatch: 10.25 M GETs / 200 queries / 200 files), i.e. ~2 MB per read.
+# RANGE_MB = 2 uses the measured value; MODEL_RANGE_MB keeps the old assumption
+# for comparison.
+RANGE_MB = 2
+MODEL_RANGE_MB = 8
 # Days the pre-compaction files stay billable after compaction, until snapshot
 # expiration (default max snapshot age 120 h = 5 d) plus unreferenced file
 # removal (default 3 d to mark noncurrent + 10 d to delete) -> up to ~18 days.
@@ -51,18 +56,19 @@ def objects(file_mb: float) -> int:
     return int(DATA_TB * MB_PER_TB / file_mb)
 
 
-def gets_per_scan(file_mb: float, gets_small: int = GETS_PER_SMALL_FILE) -> int:
+def gets_per_scan(file_mb: float, gets_small: int = GETS_PER_SMALL_FILE,
+                  range_mb: float = RANGE_MB) -> int:
     n = objects(file_mb)
     if file_mb <= 3:
         return n * gets_small
-    return n * (1 + int(file_mb / RANGE_MB))
+    return n * (1 + int(file_mb / range_mb))
 
 
 def monthly(file_mb: float, queries: int = QUERIES_PER_MONTH,
-            gets_small: int = GETS_PER_SMALL_FILE) -> dict:
+            gets_small: int = GETS_PER_SMALL_FILE, range_mb: float = RANGE_MB) -> dict:
     gb = DATA_TB * GB_PER_TB
     n = objects(file_mb)
-    g = gets_per_scan(file_mb, gets_small) * queries
+    g = gets_per_scan(file_mb, gets_small, range_mb) * queries
     return {
         "objects": n,
         "storage": gb * P["storage_gb_month"],
@@ -127,6 +133,16 @@ def main() -> None:
             sb = mb["storage"] + mb["monitoring"] + mb["get_requests"]
             cells.append(fmt(sa - sb))
         print(f"| {q:,} | " + " | ".join(cells) + " |")
+
+    print("\n## Old assumption vs measured: GETs per 512 MB file, 1,000 queries/month\n")
+    print("| Read size per GET | GETs per large file | B GET cost | B S3 Tables side | Saving vs A (excl. Athena) |")
+    print("|---|---:|---:|---:|---:|")
+    for label, rmb in ((f"{MODEL_RANGE_MB} MB (first model)", MODEL_RANGE_MB),
+                       (f"{RANGE_MB} MB (measured, 100 GB run)", RANGE_MB)):
+        mb = monthly(LARGE_MB, range_mb=rmb)
+        sb = mb["storage"] + mb["monitoring"] + mb["get_requests"]
+        print(f"| {label} | {1 + int(LARGE_MB / rmb)} | {fmt(mb['get_requests'])} | "
+              f"{fmt(sb)} | {(sb - xa) / xa * 100:+.1f}% |")
 
 
 if __name__ == "__main__":
